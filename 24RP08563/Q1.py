@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import difflib
 import hashlib
+import json
 import logging
 import os
 import re
@@ -10,6 +12,7 @@ import shutil
 from io import BytesIO
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote_plus, urljoin, urlparse
 
 import pandas as pd
 import requests
@@ -26,7 +29,8 @@ DESKTOP_EXCEL = os.path.join(
     os.path.expanduser("~"), "Desktop", "System_Barinda_24RP08563.xlsx"
 )
 AMAZON_SEARCH_URL = "https://www.amazon.com/s"
-RESULT_LIMIT = 8
+AMAZON_BASE_URL = "https://www.amazon.com"
+RESULT_LIMIT = 24
 COMMISSION_RATE = 0.10
 
 DATA_COLUMNS = [
@@ -214,6 +218,79 @@ def _parse_price(card: Any) -> float | None:
         return None
 
 
+def _correct_known_category_typos(query: str) -> tuple[str, list[tuple[str, str]]]:
+    known_terms = sorted(
+        {keyword for details in SAMPLE_CATALOG.values() for keyword in details["keywords"]}
+    )
+    corrections: list[tuple[str, str]] = []
+    corrected_query = query
+    for match in reversed(list(re.finditer(r"[A-Za-z]{4,}", query))):
+        word = match.group()
+        if word.lower() in known_terms:
+            continue
+        suggestion = difflib.get_close_matches(
+            word.lower(), known_terms, n=1, cutoff=0.84
+        )
+        if not suggestion:
+            continue
+        replacement = suggestion[0]
+        if word.istitle():
+            replacement = replacement.title()
+        elif word.isupper():
+            replacement = replacement.upper()
+        corrected_query = (
+            corrected_query[: match.start()]
+            + replacement
+            + corrected_query[match.end() :]
+        )
+        corrections.append((word, replacement))
+    corrections.reverse()
+    return corrected_query, corrections
+
+
+def _amazon_image_url(card: Any) -> str:
+    image = card.select_one("img.s-image, img[data-a-dynamic-image]")
+    if image is None:
+        return ""
+
+    candidates: list[str] = []
+    high_resolution = image.get("data-a-hires")
+    if high_resolution:
+        candidates.append(high_resolution)
+
+    dynamic_images = image.get("data-a-dynamic-image")
+    if dynamic_images:
+        try:
+            image_sizes = json.loads(dynamic_images)
+        except json.JSONDecodeError:
+            image_sizes = {}
+        if isinstance(image_sizes, dict):
+            dynamic_candidates = sorted(
+                image_sizes.items(),
+                key=lambda item: (
+                    item[1][0] * item[1][1]
+                    if isinstance(item[1], list)
+                    and len(item[1]) >= 2
+                    and all(isinstance(size, int) for size in item[1][:2])
+                    else 0
+                ),
+                reverse=True,
+            )
+            candidates.extend(url for url, _ in dynamic_candidates)
+
+    candidates.extend((image.get("data-src") or "", image.get("src") or ""))
+    for candidate in candidates:
+        parsed = urlparse(candidate)
+        hostname = (parsed.hostname or "").lower()
+        if parsed.scheme == "https" and (
+            hostname == "m.media-amazon.com"
+            or hostname.endswith(".media-amazon.com")
+            or hostname.endswith(".ssl-images-amazon.com")
+        ):
+            return candidate
+    return ""
+
+
 def _search_amazon(query: str) -> list[dict[str, Any]]:
     response = requests.get(
         AMAZON_SEARCH_URL,
@@ -229,8 +306,14 @@ def _search_amazon(query: str) -> list[dict[str, Any]]:
 
     products: list[dict[str, Any]] = []
     seen_asins: set[str] = set()
-    for card in soup.select('div[data-component-type="s-search-result"]'):
-        title_node = card.select_one("h2 a span")
+    cards = soup.select(
+        'div[data-component-type="s-search-result"], .s-result-item[data-asin]'
+    )
+    for card in cards:
+        title_link = card.select_one("h2 a")
+        title_node = title_link.select_one("span") if title_link else None
+        if title_node is None:
+            title_node = card.select_one("h2 span")
         title = title_node.get_text(" ", strip=True) if title_node else ""
         price = _parse_price(card)
         if not title or price is None:
@@ -247,10 +330,12 @@ def _search_amazon(query: str) -> list[dict[str, Any]]:
         rating_match = re.search(r"(\d+(?:\.\d+)?)", rating_text)
         rating: float | str = float(rating_match.group(1)) if rating_match else "N/A"
 
-        image_node = card.select_one("img.s-image")
-        image_url = ""
-        if image_node:
-            image_url = image_node.get("src") or image_node.get("data-src") or ""
+        image_url = _amazon_image_url(card)
+        listing_url = ""
+        if title_link and title_link.get("href"):
+            candidate_url = urljoin(AMAZON_BASE_URL, title_link["href"])
+            if urlparse(candidate_url).hostname == "www.amazon.com":
+                listing_url = candidate_url
 
         products.append(
             {
@@ -259,6 +344,7 @@ def _search_amazon(query: str) -> list[dict[str, Any]]:
                 "rating": rating,
                 "retailer": "Amazon.com Marketplace",
                 "image_url": image_url,
+                "listing_url": listing_url,
             }
         )
         if len(products) >= RESULT_LIMIT:
@@ -270,7 +356,8 @@ def _search_amazon(query: str) -> list[dict[str, Any]]:
 
 
 def _sample_category(query: str) -> str | None:
-    text = query.lower()
+    text, _ = _correct_known_category_typos(query)
+    text = text.lower()
     matches: list[tuple[int, str]] = []
     for category, details in SAMPLE_CATALOG.items():
         for keyword in details["keywords"]:
@@ -382,6 +469,7 @@ def _save_exports(records: list[dict[str, Any]]) -> tuple[bool, bool]:
 def _empty_page_context(**overrides: Any) -> dict[str, Any]:
     context: dict[str, Any] = {
         "query": "",
+        "amazon_search_url": "",
         "mode": "online",
         "rows": [],
         "status": "",
@@ -516,7 +604,10 @@ PAGE_TEMPLATE = r"""
     .section-heading { display: flex; justify-content: space-between; align-items: center; gap: 14px; margin: 0 0 13px; }
     .section-heading h2 { font-size: 19px; }
     .section-heading p { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
+    .results-meta { display: grid; justify-items: end; gap: 7px; }
     .result-count { padding: 6px 10px; border-radius: 999px; background: #edf1f8; color: #5c6b83; font-size: 11px; font-weight: 750; white-space: nowrap; }
+    .amazon-search-link { color: var(--blue-dark); font-size: 11px; font-weight: 750; text-decoration: none; white-space: nowrap; }
+    .amazon-search-link:hover { text-decoration: underline; }
     .results-panel { overflow: hidden; }
     .table-scroll { overflow-x: auto; }
     table { width: 100%; min-width: 1180px; border-collapse: collapse; text-align: left; }
@@ -529,6 +620,8 @@ PAGE_TEMPLATE = r"""
     .product-thumb { width: 64px; height: 58px; flex: 0 0 auto; object-fit: cover; border: 1px solid var(--line); border-radius: 8px; background: #f1f5fb; }
     .product-info { display: grid; min-width: 0; gap: 4px; }
     .product-name { color: var(--ink); font-weight: 750; }
+    a.product-name { text-decoration: none; }
+    a.product-name:hover { color: var(--blue-dark); text-decoration: underline; }
     .product-description { max-width: 290px; color: var(--muted); font-size: 10px; font-weight: 450; line-height: 1.45; }
     .money { color: #33425c; font-variant-numeric: tabular-nums; white-space: nowrap; }
     .commission { color: var(--green); font-weight: 700; }
@@ -575,6 +668,9 @@ PAGE_TEMPLATE = r"""
       .how-panel { grid-template-columns: 1fr; gap: 15px; }
       .results-footer { align-items: flex-start; flex-direction: column; }
       .download-btn { width: 100%; }
+      .section-heading { align-items: flex-start; }
+      .results-meta { justify-items: start; }
+      .amazon-search-link { white-space: normal; }
       .table-scroll { overflow: visible; }
       table { display: block; min-width: 0; }
       thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
@@ -680,7 +776,12 @@ PAGE_TEMPLATE = r"""
           <h2 id="results-title">Product results{% if query %} for “{{ query }}”{% endif %}</h2>
           <p>All prices in USD · The Click service fee is included in the total.</p>
         </div>
-        <span class="result-count">{{ result_count }} result{% if result_count != 1 %}s{% endif %}</span>
+        <div class="results-meta">
+          <span class="result-count">{{ result_count }} result{% if result_count != 1 %}s{% endif %}</span>
+          {% if amazon_search_url %}
+          <a class="amazon-search-link" href="{{ amazon_search_url }}" target="_blank" rel="noopener noreferrer">See all Amazon results ↗</a>
+          {% endif %}
+        </div>
       </div>
       <div class="results-panel">
         {% if rows %}
@@ -698,7 +799,11 @@ PAGE_TEMPLATE = r"""
                     <img class="product-thumb" src="{{ url_for('product_image', filename=row.Product_picture_name) }}" alt="{{ row.Product_Name }}">
                   {% else %}<span class="product-thumb"></span>{% endif %}
                   <span class="product-info">
+                    {% if row.Product_URL %}
+                    <a class="product-name" href="{{ row.Product_URL }}" target="_blank" rel="noopener noreferrer">{{ row.Product_Name }}</a>
+                    {% else %}
                     <span class="product-name">{{ row.Product_Name }}</span>
+                    {% endif %}
                     <small class="product-description">{{ row.Product_Description }}</small>
                   </span>
                 </div></td>
@@ -781,33 +886,54 @@ def search():
     status = ""
     error = ""
     source = "demo" if mode == "offline" else "amazon"
+    search_query, corrections = _correct_known_category_typos(query)
+    amazon_search_url = f"{AMAZON_BASE_URL}/s?k={quote_plus(search_query)}"
     products: list[dict[str, Any]]
     if mode == "offline":
-        products = _offline_products(query)
+        products = _offline_products(search_query)
         status = "Offline demo catalog selected. Sample offers and real illustrative product photos are shown."
+        if corrections:
+            status += " Interpreted " + ", ".join(
+                f"'{original}' as '{corrected}'"
+                for original, corrected in corrections
+            ) + "."
     else:
         try:
-            products = _search_amazon(query)
-            status = f"Found {len(products)} Amazon listing(s). Product images are downloaded when available."
+            products = _search_amazon(search_query)
+            status = (
+                f"Found {len(products)} Amazon listing(s) on the first results page. "
+                "Product images are downloaded when available."
+            )
+            if corrections:
+                status += " Corrected likely typo(s): " + ", ".join(
+                    f"'{original}' to '{corrected}'"
+                    for original, corrected in corrections
+                ) + "."
         except (requests.RequestException, AmazonSearchError, ValueError) as amazon_error:
             logger.warning("Amazon search failed for %r: %s", query, amazon_error)
-            products = _offline_products(query)
+            products = _offline_products(search_query)
             source = "demo"
             if products:
                 status = (
                     "Amazon was unavailable or blocked; matching offline demo samples are shown. "
                     "These are illustrative, not live Amazon offers."
                 )
+                if corrections:
+                    status += " Interpreted " + ", ".join(
+                        f"'{original}' as '{corrected}'"
+                        for original, corrected in corrections
+                    ) + "."
             else:
                 error = (
-                    "Amazon was unavailable, and this search is not in the offline demo catalog. "
-                    "Try a common category such as laptop, phone, shoes, watch, tablet, camera, or headphones."
+                    "Amazon is currently unavailable, and this search is not in the offline demo catalog. "
+                    "Use the Amazon results link to see live listings, or retry when online access is restored."
                 )
 
     export_rows = [_make_record(product, source) for product in products]
     rows = [
         {
             **record,
+            "Product_URL": str(product.get("listing_url") or ""),
             "Product_Description": str(
                 product.get("description")
                 or "Open the retailer listing for the full product description and specifications."
@@ -838,6 +964,7 @@ def search():
         PAGE_TEMPLATE,
         **_empty_page_context(
             query=query,
+            amazon_search_url=amazon_search_url,
             mode=mode,
             rows=rows,
             status=status,
