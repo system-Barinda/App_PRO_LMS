@@ -6,9 +6,11 @@ import difflib
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
@@ -376,9 +378,13 @@ def _search_dummyjson(query: str) -> list[dict[str, Any]]:
     )
     response.raise_for_status()
     payload = response.json()
+    if not isinstance(payload, dict) or not isinstance(payload.get("products"), list):
+        raise ValueError("The alternate product catalog returned an unexpected response.")
 
     products: list[dict[str, Any]] = []
     for item in payload.get("products", []):
+        if not isinstance(item, dict):
+            continue
         name = str(item.get("title", "")).strip()
         try:
             price = float(item["price"])
@@ -397,7 +403,7 @@ def _search_dummyjson(query: str) -> list[dict[str, Any]]:
             ),
             "",
         )
-        if not name or price < 0 or not image_url:
+        if not name or not math.isfinite(price) or price < 0 or not image_url:
             continue
 
         try:
@@ -625,6 +631,21 @@ def _make_record(product: dict[str, Any], source: str) -> dict[str, Any]:
         "Retailer_email": "N/A",
         "Product_picture_name": image_name if image_saved else "N/A",
     }
+
+
+def _make_records(
+    products: list[dict[str, Any]], source: str
+) -> list[dict[str, Any]]:
+    if source == "demo":
+        return [_make_record(product, source) for product in products]
+    if not products:
+        return []
+
+    with ThreadPoolExecutor(max_workers=min(6, len(products))) as executor:
+        futures = [
+            executor.submit(_make_record, product, source) for product in products
+        ]
+        return [future.result() for future in futures]
 
 
 def _save_workbook(path: str | Path, records: list[dict[str, Any]]) -> None:
@@ -1124,9 +1145,14 @@ def search():
                     "GBP prices were converted to USD using the latest available exchange rate; "
                     "these are not live retailer offers."
                 )
-            else:
+            if not products:
                 products = _offline_products(search_query)
                 source = "demo"
+            if products and source != "demo" and corrections:
+                status += " Interpreted " + ", ".join(
+                    f"'{original}' as '{corrected}'"
+                    for original, corrected in corrections
+                ) + "."
             if products and source == "demo":
                 status = (
                     "Amazon and alternate catalogs had no usable results; matching offline demo "
@@ -1143,7 +1169,7 @@ def search():
                     "Use the Amazon results link to check live listings, or retry later."
                 )
 
-    export_rows = [_make_record(product, source) for product in products]
+    export_rows = _make_records(products, source)
     rows = [
         {
             **record,

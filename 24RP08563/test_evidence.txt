@@ -23,9 +23,14 @@ Verified checks
   links, prices, ratings, and selection of the largest Amazon image URL.
 - Likely misspellings such as "shoues" are corrected to "shoes" before an
   Amazon request and are also recognized by the offline catalog.
-- Amazon returned HTTP 503 in this environment. An online-mode shoe search
-  still returned HTTP 200 with clearly labeled local samples and an encoded
-  link to the live Amazon search results.
+- Amazon returned HTTP 503 in this environment. A "books" search used the
+  Books to Scrape public sample catalog and Frankfurter's GBP-to-USD rate;
+  12 linked book covers were saved and served locally.
+- When Amazon failed for "shoes", the app returned 4 clearly labeled
+  DummyJSON sample-catalog products with saved product photos.
+- Alternate catalog rows disclose their source and are labeled as sample,
+  not live retailer offers. Searches with no alternate match still fall back
+  to the relevant offline samples or explain that no source found results.
 - An unmatched offline search left both previously populated Excel exports
   unchanged rather than replacing them with empty workbooks.
 - Browser check at a 375px viewport showed all top-bar navigation links,
