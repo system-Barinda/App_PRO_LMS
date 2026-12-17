@@ -24,6 +24,8 @@ Verified checks
 - Live Amazon access returned an HTTP error in this environment. A real
   online-mode request to the running app returned HTTP 200 and visibly used
   the labeled offline laptop samples instead.
+- An unmatched offline search left both previously populated Excel exports
+  unchanged rather than replacing them with empty workbooks.
 - Browser check at a 375px viewport showed all top-bar navigation links,
   loaded product images, and no document-wide horizontal overflow. Product
   results use compact product cards instead of a wide table on mobile.

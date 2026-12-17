@@ -815,7 +815,16 @@ def search():
         }
         for product, record in zip(products, export_rows)
     ]
-    project_saved, desktop_saved = _save_exports(export_rows)
+    if export_rows:
+        project_saved, desktop_saved = _save_exports(export_rows)
+    else:
+        project_saved = PROJECT_EXCEL.is_file()
+        desktop_saved = Path(DESKTOP_EXCEL).is_file()
+        status = (status + " " if status else "") + (
+            "No product records were found; existing workbook copies were left unchanged."
+            if project_saved or desktop_saved
+            else "No product records were found, so no workbook was created."
+        )
     if not project_saved:
         status = (status + " " if status else "") + "The project Excel workbook could not be saved."
     if not desktop_saved:
