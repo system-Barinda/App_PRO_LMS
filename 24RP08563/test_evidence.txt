@@ -1,0 +1,30 @@
+THE CLICK LTD PRODUCT FINDER - TEST EVIDENCE
+Registration number: 24RP08563
+Test date: 2026-12-17
+
+Environment
+- Python 3.15.1
+- Dependencies installed from requirements.txt
+- Flask application started at http://127.0.0.1:5000/
+
+Verified checks
+- GET / returned HTTP 200 and displayed the dashboard.
+- Offline search for "laptop" returned 3 sample products and all 8 required
+  columns in the required order in both the web table and Excel workbook.
+- Product_Price, Commission_fee (10%), and Total_price calculations were
+  checked against each exported workbook row.
+- Pillow-generated PNG images were saved in Online_Pictures/ and served by
+  the Flask image route with HTTP 200.
+- The project Excel workbook was read back with pandas; its columns and rows
+  were checked. The Desktop copy was present and the download route returned
+  the Excel workbook with HTTP 200.
+- An Amazon-style HTML fixture verified product title, price, rating, and
+  image parsing, as well as downloaded-image normalization and pricing.
+- Live Amazon access returned an HTTP error in this environment. A real
+  online-mode request to the running app returned HTTP 200 and visibly used
+  the labeled offline laptop samples instead.
+- Browser check at a 375px viewport showed all top-bar navigation links,
+  loaded product images, and no document-wide horizontal overflow. The
+  product table remains horizontally scrollable on narrow screens.
+
+Offline sample prices and ratings are illustrative demo data, not live offers.
