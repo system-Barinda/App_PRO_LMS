@@ -381,11 +381,27 @@ def _search_dummyjson(query: str) -> list[dict[str, Any]]:
     if not isinstance(payload, dict) or not isinstance(payload.get("products"), list):
         raise ValueError("The alternate product catalog returned an unexpected response.")
 
+    ignored_terms = {
+        "a", "and", "best", "cheap", "for", "inch", "inches", "new", "of",
+        "over", "price", "size", "than", "the", "under", "with",
+    }
+    query_terms = {
+        term
+        for term in re.findall(r"[a-z0-9]+", query.lower())
+        if term not in ignored_terms and not term.isdigit()
+    }
     products: list[dict[str, Any]] = []
     for item in payload.get("products", []):
         if not isinstance(item, dict):
             continue
         name = str(item.get("title", "")).strip()
+        searchable_text = " ".join(
+            str(item.get(field, ""))
+            for field in ("title", "brand", "category")
+        ).lower()
+        searchable_terms = set(re.findall(r"[a-z0-9]+", searchable_text))
+        if query_terms and not any(term in searchable_terms for term in query_terms):
+            continue
         try:
             price = float(item["price"])
         except (KeyError, TypeError, ValueError):
@@ -543,7 +559,21 @@ def _search_books_to_scrape(query: str) -> list[dict[str, Any]]:
     return matches
 
 
+def _is_book_search_query(query: str) -> bool:
+    return re.search(
+        r"\b(?:books?|novels?|fiction|textbooks?)\b", query, re.IGNORECASE
+    ) is not None
+
+
 def _search_alternate_catalogs(query: str) -> tuple[list[dict[str, Any]], str]:
+    if _is_book_search_query(query):
+        try:
+            products = _search_books_to_scrape(query)
+        except (requests.RequestException, ValueError, KeyError, TypeError) as error:
+            logger.warning("Books to Scrape search failed for %r: %s", query, error)
+            products = []
+        return (products, "books") if products else ([], "")
+
     try:
         products = _search_dummyjson(query)
     except (requests.RequestException, ValueError, TypeError) as error:

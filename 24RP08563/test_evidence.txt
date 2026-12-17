@@ -28,6 +28,8 @@ Verified checks
   12 linked book covers were saved and served locally.
 - When Amazon failed for "shoes", the app returned 4 clearly labeled
   DummyJSON sample-catalog products with saved product photos.
+- Book-intent searches prefer the book source, while general catalog results
+  must match a title, brand, or category term to avoid irrelevant matches.
 - Alternate catalog rows disclose their source and are labeled as sample,
   not live retailer offers. Searches with no alternate match still fall back
   to the relevant offline samples or explain that no source found results.
