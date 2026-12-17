@@ -13,8 +13,9 @@ Verified checks
   columns in the required order in both the web table and Excel workbook.
 - Product_Price, Commission_fee (10%), and Total_price calculations were
   checked against each exported workbook row.
-- Pillow-generated PNG images were saved in Online_Pictures/ and served by
-  the Flask image route with HTTP 200.
+- Real Unsplash JPEG product photos were bundled for offline categories,
+  copied to product-specific filenames in Online_Pictures/, and served by the
+  Flask image route with HTTP 200.
 - The project Excel workbook was read back with pandas; its columns and rows
   were checked. The Desktop copy was present and the download route returned
   the Excel workbook with HTTP 200.
@@ -24,7 +25,7 @@ Verified checks
   online-mode request to the running app returned HTTP 200 and visibly used
   the labeled offline laptop samples instead.
 - Browser check at a 375px viewport showed all top-bar navigation links,
-  loaded product images, and no document-wide horizontal overflow. The
-  product table remains horizontally scrollable on narrow screens.
+  loaded product images, and no document-wide horizontal overflow. Product
+  results use compact product cards instead of a wide table on mobile.
 
 Offline sample prices and ratings are illustrative demo data, not live offers.

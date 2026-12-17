@@ -1,0 +1,23 @@
+Offline demo category photographs
+
+These are real illustrative stock photographs downloaded from Unsplash. They
+are used only for the offline demo catalog and are not exact photos of the
+named product models or live offers. Amazon mode instead downloads each
+listing's own product photo when Amazon makes it available.
+
+Laptop:
+https://images.unsplash.com/photo-1496181133206-80ce9b88a853
+Phone:
+https://images.unsplash.com/photo-1511707171634-5f897ff02aa9
+Shoes:
+https://images.unsplash.com/photo-1542291026-7eec264c27ff
+Watch:
+https://images.unsplash.com/photo-1523275335684-37898b6baf30
+Headphones:
+https://images.unsplash.com/photo-1505740420928-5e560c06d30e
+Tablet:
+https://images.unsplash.com/photo-1544244015-0df4b3ffc6b0
+Camera:
+https://images.unsplash.com/photo-1516035069371-29a1b244cc32
+
+License: https://unsplash.com/license

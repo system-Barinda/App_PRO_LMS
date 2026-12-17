@@ -468,11 +468,12 @@ PAGE_TEMPLATE = r"""
     .source-note { color: #64728a; font-size: 11px; font-weight: 650; white-space: nowrap; }
     .search-form { display: flex; align-items: center; gap: 12px; }
     .input-wrap { position: relative; flex: 1; }
-    .search-icon { position: absolute; top: 50%; left: 16px; color: #8995a8; font-size: 17px; transform: translateY(-50%); }
+    .search-icon { position: absolute; top: 15px; left: 16px; color: #8995a8; font-size: 17px; }
     .search-input {
-      width: 100%; height: 49px; padding: 0 15px 0 45px;
+      width: 100%; min-height: 67px; padding: 11px 15px 11px 45px;
       border: 1px solid #dfe5ef; border-radius: 11px; outline: none;
       color: var(--ink); background: #fbfcfe; font: inherit; font-size: 14px;
+      line-height: 1.45; resize: vertical;
       transition: border-color .15s, box-shadow .15s;
     }
     .search-input:focus { border-color: #9db2ff; box-shadow: 0 0 0 4px rgba(66,108,245,.10); }
@@ -524,8 +525,11 @@ PAGE_TEMPLATE = r"""
     td { padding: 13px 14px; border-bottom: 1px solid #edf0f5; color: #53627a; font-size: 12px; vertical-align: middle; }
     tbody tr:last-child td { border-bottom: 0; }
     tbody tr:hover { background: #fbfcff; }
-    .product-cell { display: flex; align-items: center; gap: 11px; min-width: 210px; color: var(--ink); font-weight: 700; }
-    .product-thumb { width: 50px; height: 42px; flex: 0 0 auto; object-fit: cover; border: 1px solid var(--line); border-radius: 8px; background: #f1f5fb; }
+    .product-cell { display: flex; align-items: flex-start; gap: 11px; min-width: 250px; color: var(--ink); font-weight: 700; }
+    .product-thumb { width: 64px; height: 58px; flex: 0 0 auto; object-fit: cover; border: 1px solid var(--line); border-radius: 8px; background: #f1f5fb; }
+    .product-info { display: grid; min-width: 0; gap: 4px; }
+    .product-name { color: var(--ink); font-weight: 750; }
+    .product-description { max-width: 290px; color: var(--muted); font-size: 10px; font-weight: 450; line-height: 1.45; }
     .money { color: #33425c; font-variant-numeric: tabular-nums; white-space: nowrap; }
     .commission { color: var(--green); font-weight: 700; }
     .total { color: var(--ink); font-weight: 800; }
@@ -563,12 +567,38 @@ PAGE_TEMPLATE = r"""
       .search-title-row { align-items: flex-start; }
       .source-note { display: none; }
       .search-form { align-items: stretch; flex-direction: column; }
+      .search-input { min-height: 76px; }
+      .search-icon { top: 16px; }
       .search-btn { width: 100%; }
       .stats { grid-template-columns: 1fr; }
       .stat-card { min-height: 72px; }
       .how-panel { grid-template-columns: 1fr; gap: 15px; }
       .results-footer { align-items: flex-start; flex-direction: column; }
       .download-btn { width: 100%; }
+      .table-scroll { overflow: visible; }
+      table { display: block; min-width: 0; }
+      thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+      tbody { display: block; }
+      tbody tr {
+        display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px;
+        padding: 9px 13px; border-bottom: 1px solid var(--line);
+      }
+      tbody tr:last-child { border-bottom: 0; }
+      tbody td {
+        display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;
+        width: 100%; min-width: 0; padding: 7px 0; border: 0; font-size: 11px;
+      }
+      tbody td::before {
+        flex: 0 0 42%; color: var(--muted); content: attr(data-label);
+        font-size: 9px; font-weight: 800; line-height: 1.35; overflow-wrap: anywhere;
+      }
+      tbody td:first-child { display: block; grid-column: 1 / -1; padding: 7px 0 12px; border-bottom: 1px solid var(--line); }
+      tbody td:first-child::before { content: none; }
+      .product-cell { min-width: 0; gap: 11px; }
+      .product-thumb { width: 78px; height: 68px; }
+      .product-description { max-width: none; }
+      .retailer { max-width: none; text-align: right; }
+      .filename { max-width: none; font-size: 9px; word-break: break-word; }
     }
   </style>
 </head>
@@ -601,16 +631,16 @@ PAGE_TEMPLATE = r"""
       <div class="search-title-row">
         <div>
           <h2 id="search-title">Search the marketplace</h2>
-          <p>Enter a product or category to explore available options.</p>
+          <p>Describe the product and the features that matter for a more focused search.</p>
         </div>
-        <span class="source-note">Amazon search + offline demo catalog</span>
+        <span class="source-note">Amazon photos online · real stock photos offline</span>
       </div>
       <form class="search-form" method="post" action="{{ url_for('index') }}">
         <div class="input-wrap">
           <span class="search-icon" aria-hidden="true">⌕</span>
-          <input class="search-input" type="search" name="query" maxlength="100"
-                 placeholder="Try “wireless headphones” or “laptop”"
-                 value="{{ query }}" required aria-label="Product name">
+          <textarea class="search-input" name="query" maxlength="250" rows="2"
+                    placeholder="Example: lightweight 14-inch laptop, 16GB RAM, 512GB SSD, under $800"
+                    required aria-label="Product description">{{ query }}</textarea>
         </div>
         <button class="search-btn" type="submit"><span aria-hidden="true">⌕</span> Search products</button>
         <div class="modes" role="group" aria-label="Search mode">
@@ -667,15 +697,18 @@ PAGE_TEMPLATE = r"""
                   {% if row.Product_picture_name != 'N/A' %}
                     <img class="product-thumb" src="{{ url_for('product_image', filename=row.Product_picture_name) }}" alt="{{ row.Product_Name }}">
                   {% else %}<span class="product-thumb"></span>{% endif %}
-                  <span>{{ row.Product_Name }}</span>
+                  <span class="product-info">
+                    <span class="product-name">{{ row.Product_Name }}</span>
+                    <small class="product-description">{{ row.Product_Description }}</small>
+                  </span>
                 </div></td>
-                <td class="money">${{ "{:,.2f}".format(row.Product_Price) }}</td>
-                <td class="money commission">${{ "{:,.2f}".format(row.Commission_fee) }}</td>
-                <td class="money total">${{ "{:,.2f}".format(row.Total_price) }}</td>
-                <td class="rating">{% if row.global_rating != 'N/A' %}★ {% endif %}{{ row.global_rating }}</td>
-                <td class="retailer">{{ row.retailer_name }}</td>
-                <td>{{ row.Retailer_email }}</td>
-                <td class="filename">{{ row.Product_picture_name }}</td>
+                <td class="money" data-label="Product_Price">${{ "{:,.2f}".format(row.Product_Price) }}</td>
+                <td class="money commission" data-label="Commission_fee">${{ "{:,.2f}".format(row.Commission_fee) }}</td>
+                <td class="money total" data-label="Total_price">${{ "{:,.2f}".format(row.Total_price) }}</td>
+                <td class="rating" data-label="global_rating">{% if row.global_rating != 'N/A' %}★ {% endif %}{{ row.global_rating }}</td>
+                <td class="retailer" data-label="retailer_name">{{ row.retailer_name }}</td>
+                <td data-label="Retailer_email">{{ row.Retailer_email }}</td>
+                <td class="filename" data-label="Product_picture_name">{{ row.Product_picture_name }}</td>
               </tr>
               {% endfor %}
             </tbody>
@@ -685,7 +718,7 @@ PAGE_TEMPLATE = r"""
         <div class="empty-state">
           <div class="empty-icon">⌕</div>
           <h3>{% if query %}No matching products found{% else %}Your product search starts here{% endif %}</h3>
-          <p>{% if query %}Try a common demo category such as laptop, phone, shoes, watch, tablet, camera, or headphones, or switch to Amazon online.{% else %}Search Amazon or select Offline demo to preview locally generated products and images without an internet connection.{% endif %}</p>
+          <p>{% if query %}Try a common demo category such as laptop, phone, shoes, watch, tablet, camera, or headphones, or switch to Amazon online.{% else %}Describe the product you need, then search Amazon or choose Offline demo for local sample products and real category photos.{% endif %}</p>
         </div>
         {% endif %}
         <div class="results-footer" id="export">
@@ -709,7 +742,7 @@ PAGE_TEMPLATE = r"""
       </div>
       <div>
         <h2>Online and offline, clearly labeled</h2>
-        <p>Amazon listings are requested when online mode is selected. If Amazon is blocked or unavailable, matching offline samples are shown instead. Offline demo data is illustrative, not a live offer.</p>
+        <p>Amazon listings use their real product photos when online access is available. Offline demo uses bundled real stock photos as category illustrations; they are not exact product listings or live offers.</p>
       </div>
     </section>
     <footer class="footer">The Click Ltd · Kigali City Tower · Product information and ratings are provided for comparison.</footer>
@@ -735,7 +768,7 @@ def index():
 
 @app.post("/")
 def search():
-    query = request.form.get("query", "").strip()[:100]
+    query = request.form.get("query", "").strip()[:250]
     mode = request.form.get("mode", "online")
     if mode not in {"online", "offline"}:
         mode = "online"
@@ -751,7 +784,7 @@ def search():
     products: list[dict[str, Any]]
     if mode == "offline":
         products = _offline_products(query)
-        status = "Offline demo catalog selected. Sample offers and locally generated images are shown."
+        status = "Offline demo catalog selected. Sample offers and real illustrative product photos are shown."
     else:
         try:
             products = _search_amazon(query)
@@ -771,8 +804,18 @@ def search():
                     "Try a common category such as laptop, phone, shoes, watch, tablet, camera, or headphones."
                 )
 
-    rows = [_make_record(product, source) for product in products]
-    project_saved, desktop_saved = _save_exports(rows)
+    export_rows = [_make_record(product, source) for product in products]
+    rows = [
+        {
+            **record,
+            "Product_Description": str(
+                product.get("description")
+                or "Open the retailer listing for the full product description and specifications."
+            ),
+        }
+        for product, record in zip(products, export_rows)
+    ]
+    project_saved, desktop_saved = _save_exports(export_rows)
     if not project_saved:
         status = (status + " " if status else "") + "The project Excel workbook could not be saved."
     if not desktop_saved:
@@ -801,7 +844,7 @@ def search():
 
 @app.get("/images/<path:filename>")
 def product_image(filename: str):
-    return send_from_directory(IMAGE_DIR, filename, mimetype="image/png")
+    return send_from_directory(IMAGE_DIR, filename)
 
 
 @app.get("/download")
