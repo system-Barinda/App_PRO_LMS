@@ -9,6 +9,7 @@ import logging
 import os
 import re
 import shutil
+from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -30,8 +31,19 @@ DESKTOP_EXCEL = os.path.join(
 )
 AMAZON_SEARCH_URL = "https://www.amazon.com/s"
 AMAZON_BASE_URL = "https://www.amazon.com"
+DUMMYJSON_SEARCH_URL = "https://dummyjson.com/products/search"
+BOOKS_TO_SCRAPE_URL = "https://books.toscrape.com/"
+FRANKFURTER_URL = "https://api.frankfurter.dev/v1/latest"
 RESULT_LIMIT = 24
 COMMISSION_RATE = 0.10
+_GBP_USD_RATE: float | None = None
+_GBP_USD_RATE_DATE = ""
+
+ALTERNATE_HEADERS = {
+    "User-Agent": "TheClickProductFinder/1.0 (educational product comparison app)",
+    "Accept": "application/json,text/html;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+}
 
 DATA_COLUMNS = [
     "Product_Name",
@@ -355,6 +367,195 @@ def _search_amazon(query: str) -> list[dict[str, Any]]:
     return products
 
 
+def _search_dummyjson(query: str) -> list[dict[str, Any]]:
+    response = requests.get(
+        DUMMYJSON_SEARCH_URL,
+        params={"q": query, "limit": min(RESULT_LIMIT, 12)},
+        headers=ALTERNATE_HEADERS,
+        timeout=(5, 15),
+    )
+    response.raise_for_status()
+    payload = response.json()
+
+    products: list[dict[str, Any]] = []
+    for item in payload.get("products", []):
+        name = str(item.get("title", "")).strip()
+        try:
+            price = float(item["price"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        image_urls = item.get("images") or []
+        if not isinstance(image_urls, list):
+            image_urls = []
+        image_url = next(
+            (
+                candidate
+                for candidate in [*image_urls, item.get("thumbnail", "")]
+                if isinstance(candidate, str)
+                and urlparse(candidate).scheme == "https"
+                and urlparse(candidate).hostname == "cdn.dummyjson.com"
+            ),
+            "",
+        )
+        if not name or price < 0 or not image_url:
+            continue
+
+        try:
+            rating: float | str = float(item.get("rating", "N/A"))
+        except (TypeError, ValueError):
+            rating = "N/A"
+        products.append(
+            {
+                "name": name,
+                "price": price,
+                "rating": rating,
+                "retailer": "DummyJSON sample catalog",
+                "image_url": image_url,
+                "description": str(item.get("description", "")).strip()
+                or "Product information from the public alternate catalog.",
+            }
+        )
+    return products
+
+
+def _get_gbp_to_usd_rate() -> float:
+    global _GBP_USD_RATE, _GBP_USD_RATE_DATE
+    today = datetime.now(timezone.utc).date().isoformat()
+    if _GBP_USD_RATE is not None and _GBP_USD_RATE_DATE == today:
+        return _GBP_USD_RATE
+
+    response = requests.get(
+        FRANKFURTER_URL,
+        params={"from": "GBP", "to": "USD"},
+        headers=ALTERNATE_HEADERS,
+        timeout=(5, 15),
+    )
+    response.raise_for_status()
+    rate = float(response.json()["rates"]["USD"])
+    if not 0 < rate < 1000:
+        raise ValueError("The currency service returned an invalid GBP-to-USD rate.")
+
+    _GBP_USD_RATE = rate
+    _GBP_USD_RATE_DATE = today
+    return rate
+
+
+def _search_books_to_scrape(query: str) -> list[dict[str, Any]]:
+    ignored_terms = {
+        "a", "about", "and", "book", "books", "best", "cheap", "fiction",
+        "for", "hardback", "hardcover", "in", "new", "novel", "novels",
+        "of", "on", "or", "paperback", "price", "reading", "the", "textbook",
+        "textbooks", "to", "under", "with",
+    }
+    terms = [
+        term
+        for term in re.findall(r"[a-z]+", query.lower())
+        if len(term) > 1 and term not in ignored_terms
+    ]
+    page_urls = [BOOKS_TO_SCRAPE_URL] + [
+        urljoin(BOOKS_TO_SCRAPE_URL, f"catalogue/page-{page_number}.html")
+        for page_number in range(2, 6)
+    ]
+    matches: list[dict[str, Any]] = []
+
+    for page_url in page_urls:
+        response = requests.get(
+            page_url,
+            headers=ALTERNATE_HEADERS,
+            timeout=(5, 15),
+        )
+        response.raise_for_status()
+        soup = BeautifulSoup(response.text, "html.parser")
+        cards = soup.select("article.product_pod")
+        for card in cards:
+            link = card.select_one("h3 a")
+            title = str(link.get("title", "")).strip() if link else ""
+            if not title or (terms and not all(term in title.lower() for term in terms)):
+                continue
+
+            price_node = card.select_one(".price_color")
+            price_match = (
+                re.search(
+                    r"\u00a3\s*([\d,]+(?:\.\d{1,2})?)",
+                    price_node.get_text(" ", strip=True),
+                )
+                if price_node
+                else None
+            )
+            image_node = card.select_one("img")
+            rating_node = card.select_one(".star-rating")
+            if not price_match or not image_node or not image_node.get("src"):
+                continue
+
+            image_url = urljoin(page_url, image_node["src"])
+            listing_url = urljoin(page_url, link.get("href", "")) if link else ""
+            if (
+                urlparse(image_url).hostname != "books.toscrape.com"
+                or urlparse(listing_url).hostname != "books.toscrape.com"
+            ):
+                continue
+            rating_names = {
+                "One": 1.0,
+                "Two": 2.0,
+                "Three": 3.0,
+                "Four": 4.0,
+                "Five": 5.0,
+            }
+            rating_classes = rating_node.get("class", []) if rating_node else []
+            rating = next(
+                (rating_names[name] for name in rating_classes if name in rating_names),
+                "N/A",
+            )
+            matches.append(
+                {
+                    "name": title,
+                    "price_gbp": float(price_match.group(1).replace(",", "")),
+                    "rating": rating,
+                    "retailer": "Books to Scrape sample catalog",
+                    "image_url": image_url,
+                    "listing_url": listing_url,
+                    "description": (
+                        "Book listing from the public sample catalog. Open the linked "
+                        "listing for its full synopsis and format details."
+                    ),
+                }
+            )
+            if len(matches) >= min(RESULT_LIMIT, 12):
+                break
+
+        if len(matches) >= min(RESULT_LIMIT, 12) or not terms:
+            break
+        if not soup.select_one("li.next a"):
+            break
+
+    if not matches:
+        return []
+
+    rate = _get_gbp_to_usd_rate()
+    for product in matches:
+        product["price"] = round(product.pop("price_gbp") * rate, 2)
+    return matches
+
+
+def _search_alternate_catalogs(query: str) -> tuple[list[dict[str, Any]], str]:
+    try:
+        products = _search_dummyjson(query)
+    except (requests.RequestException, ValueError, TypeError) as error:
+        logger.warning("DummyJSON catalog search failed for %r: %s", query, error)
+        products = []
+    if products:
+        return products, "dummyjson"
+
+    try:
+        products = _search_books_to_scrape(query)
+    except (requests.RequestException, ValueError, KeyError, TypeError) as error:
+        logger.warning("Books to Scrape search failed for %r: %s", query, error)
+        products = []
+    if products:
+        return products, "books"
+    return [], ""
+
+
 def _sample_category(query: str) -> str | None:
     text, _ = _correct_known_category_typos(query)
     text = text.lower()
@@ -394,7 +595,7 @@ def _make_record(product: dict[str, Any], source: str) -> dict[str, Any]:
     image_path = IMAGE_DIR / image_name
     image_saved = False
 
-    if source == "amazon" and product.get("image_url"):
+    if source != "demo" and product.get("image_url"):
         try:
             _download_product_image(str(product["image_url"]), image_path)
             image_saved = True
@@ -823,7 +1024,7 @@ PAGE_TEMPLATE = r"""
         <div class="empty-state">
           <div class="empty-icon">⌕</div>
           <h3>{% if query %}No matching products found{% else %}Your product search starts here{% endif %}</h3>
-          <p>{% if query %}Try a common demo category such as laptop, phone, shoes, watch, tablet, camera, or headphones, or switch to Amazon online.{% else %}Describe the product you need, then search Amazon or choose Offline demo for local sample products and real category photos.{% endif %}</p>
+          <p>{% if query %}Try another search term, open the Amazon results link, or use Offline demo for a supported category.{% else %}Describe the product you need. Amazon is searched first, with alternate catalogs used when available.{% endif %}</p>
         </div>
         {% endif %}
         <div class="results-footer" id="export">
@@ -847,7 +1048,7 @@ PAGE_TEMPLATE = r"""
       </div>
       <div>
         <h2>Online and offline, clearly labeled</h2>
-        <p>Amazon listings use their real product photos when online access is available. Offline demo uses bundled real stock photos as category illustrations; they are not exact product listings or live offers.</p>
+        <p>Amazon is searched first. If it is unavailable, public alternate catalogs are checked where supported and the provider is shown in Retailer_Name. Alternate catalog prices may not be live retailer offers. Offline demo uses real category photos as illustrations.</p>
       </div>
     </section>
     <footer class="footer">The Click Ltd · Kigali City Tower · Product information and ratings are provided for comparison.</footer>
@@ -911,22 +1112,35 @@ def search():
                 ) + "."
         except (requests.RequestException, AmazonSearchError, ValueError) as amazon_error:
             logger.warning("Amazon search failed for %r: %s", query, amazon_error)
-            products = _offline_products(search_query)
-            source = "demo"
-            if products:
+            products, source = _search_alternate_catalogs(search_query)
+            if products and source == "dummyjson":
                 status = (
-                    "Amazon was unavailable or blocked; matching offline demo samples are shown. "
-                    "These are illustrative, not live Amazon offers."
+                    "Amazon was unavailable; results are from the DummyJSON sample product catalog. "
+                    "Its prices are sample data, not live retailer offers."
+                )
+            elif products and source == "books":
+                status = (
+                    "Amazon was unavailable; book results are from the Books to Scrape sample catalog. "
+                    "GBP prices were converted to USD using the latest available exchange rate; "
+                    "these are not live retailer offers."
+                )
+            else:
+                products = _offline_products(search_query)
+                source = "demo"
+            if products and source == "demo":
+                status = (
+                    "Amazon and alternate catalogs had no usable results; matching offline demo "
+                    "samples are shown. These are illustrative, not live offers."
                 )
                 if corrections:
                     status += " Interpreted " + ", ".join(
                         f"'{original}' as '{corrected}'"
                         for original, corrected in corrections
                     ) + "."
-            else:
+            elif not products:
                 error = (
-                    "Amazon is currently unavailable, and this search is not in the offline demo catalog. "
-                    "Use the Amazon results link to see live listings, or retry when online access is restored."
+                    "Amazon and the alternate catalogs could not find this search. "
+                    "Use the Amazon results link to check live listings, or retry later."
                 )
 
     export_rows = [_make_record(product, source) for product in products]

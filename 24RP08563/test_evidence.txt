@@ -19,11 +19,13 @@ Verified checks
 - The project Excel workbook was read back with pandas; its columns and rows
   were checked. The Desktop copy was present and the download route returned
   the Excel workbook with HTTP 200.
-- An Amazon-style HTML fixture verified product title, price, rating, and
-  image parsing, as well as downloaded-image normalization and pricing.
-- Live Amazon access returned an HTTP error in this environment. A real
-  online-mode request to the running app returned HTTP 200 and visibly used
-  the labeled offline laptop samples instead.
+- An Amazon-style HTML fixture verified up to 24 first-page listings, product
+  links, prices, ratings, and selection of the largest Amazon image URL.
+- Likely misspellings such as "shoues" are corrected to "shoes" before an
+  Amazon request and are also recognized by the offline catalog.
+- Amazon returned HTTP 503 in this environment. An online-mode shoe search
+  still returned HTTP 200 with clearly labeled local samples and an encoded
+  link to the live Amazon search results.
 - An unmatched offline search left both previously populated Excel exports
   unchanged rather than replacing them with empty workbooks.
 - Browser check at a 375px viewport showed all top-bar navigation links,
