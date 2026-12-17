@@ -6,6 +6,7 @@ import hashlib
 import logging
 import os
 import re
+import shutil
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -14,11 +15,12 @@ import pandas as pd
 import requests
 from bs4 import BeautifulSoup
 from flask import Flask, redirect, render_template_string, request, send_from_directory, url_for
-from PIL import Image, ImageDraw, ImageFont, UnidentifiedImageError
+from PIL import Image, UnidentifiedImageError
 
 
 APP_DIR = Path(__file__).resolve().parent
 IMAGE_DIR = APP_DIR / "Online_Pictures"
+SAMPLE_PHOTO_DIR = IMAGE_DIR / "catalog_photos"
 PROJECT_EXCEL = APP_DIR / "System_Barinda_24RP08563.xlsx"
 DESKTOP_EXCEL = os.path.join(
     os.path.expanduser("~"), "Desktop", "System_Barinda_24RP08563.xlsx"
@@ -64,6 +66,11 @@ AMAZON_HEADERS = {
 SAMPLE_CATALOG: dict[str, dict[str, Any]] = {
     "laptop": {
         "keywords": ("laptop", "notebook", "computer", "pc"),
+        "image_asset": "laptop.jpg",
+        "description": (
+            "Portable computer options for study, office work, browsing, and everyday productivity. "
+            "Add screen size, memory, storage, and budget to narrow your search."
+        ),
         "products": [
             ("Lenovo IdeaPad Slim 3 15-inch Laptop", 549.99, 4.4, "Lenovo Store"),
             ("Acer Aspire 5 15.6-inch Laptop", 629.00, 4.5, "Best Buy"),
@@ -72,6 +79,11 @@ SAMPLE_CATALOG: dict[str, dict[str, Any]] = {
     },
     "phone": {
         "keywords": ("phone", "iphone", "smartphone", "mobile", "galaxy"),
+        "image_asset": "phone.jpg",
+        "description": (
+            "Smartphone options for communication, photography, apps, and mobile access. "
+            "Compare storage, camera features, battery life, and network compatibility."
+        ),
         "products": [
             ("Apple iPhone 15 128GB", 699.00, 4.6, "Apple Store"),
             ("Samsung Galaxy A55 5G 128GB", 399.99, 4.4, "Samsung Store"),
@@ -80,6 +92,11 @@ SAMPLE_CATALOG: dict[str, dict[str, Any]] = {
     },
     "shoes": {
         "keywords": ("shoe", "shoes", "sneaker", "sneakers", "trainers", "footwear"),
+        "image_asset": "shoes.jpg",
+        "description": (
+            "Footwear options for everyday wear, running, or training. Check size, fit, "
+            "materials, and intended activity against the retailer's full listing."
+        ),
         "products": [
             ("Nike Air Max Excee Men's Shoes", 89.99, 4.5, "Nike Store"),
             ("Adidas Run 70s 2.0 Running Shoes", 75.00, 4.4, "Adidas Store"),
@@ -88,6 +105,11 @@ SAMPLE_CATALOG: dict[str, dict[str, Any]] = {
     },
     "watch": {
         "keywords": ("watch", "watches", "smartwatch"),
+        "image_asset": "watch.jpg",
+        "description": (
+            "Wearable options for timekeeping and smart features. Review size, connectivity, "
+            "fitness functions, and compatibility with your devices."
+        ),
         "products": [
             ("Apple Watch SE GPS 40mm", 249.00, 4.7, "Apple Store"),
             ("Samsung Galaxy Watch FE Bluetooth", 199.99, 4.4, "Samsung Store"),
@@ -96,6 +118,11 @@ SAMPLE_CATALOG: dict[str, dict[str, Any]] = {
     },
     "headphones": {
         "keywords": ("headphone", "headphones", "headset", "earbuds", "earphones"),
+        "image_asset": "headphones.jpg",
+        "description": (
+            "Audio options for calls, music, and daily listening. Compare connection type, "
+            "noise cancellation, comfort, and battery life."
+        ),
         "products": [
             ("Sony WH-CH720N Wireless Noise-Canceling Headphones", 99.99, 4.5, "Sony Store"),
             ("JBL Tune 770NC Wireless Headphones", 129.95, 4.4, "JBL Store"),
@@ -104,6 +131,11 @@ SAMPLE_CATALOG: dict[str, dict[str, Any]] = {
     },
     "tablet": {
         "keywords": ("tablet", "ipad"),
+        "image_asset": "tablet.jpg",
+        "description": (
+            "Portable touchscreen options for reading, media, study, and browsing. "
+            "Compare display size, storage, and keyboard or stylus support."
+        ),
         "products": [
             ("Apple iPad 10th Generation 64GB", 349.00, 4.7, "Apple Store"),
             ("Samsung Galaxy Tab S9 FE 10.9-inch", 449.99, 4.5, "Samsung Store"),
@@ -112,6 +144,11 @@ SAMPLE_CATALOG: dict[str, dict[str, Any]] = {
     },
     "camera": {
         "keywords": ("camera", "cameras"),
+        "image_asset": "camera.jpg",
+        "description": (
+            "Camera options for photography and video. Compare sensor, lens compatibility, "
+            "autofocus, and recording features in the retailer's listing."
+        ),
         "products": [
             ("Canon EOS R50 Mirrorless Camera", 679.00, 4.6, "Canon Store"),
             ("Sony Alpha a6400 Mirrorless Camera", 898.00, 4.7, "Sony Store"),
@@ -125,70 +162,11 @@ class AmazonSearchError(Exception):
     """Raised when Amazon returns a blocked page or no usable search results."""
 
 
-def _image_filename(product_name: str, source: str) -> str:
-    """Create a stable, filesystem-safe PNG name for one product."""
+def _image_filename(product_name: str, source: str, extension: str) -> str:
+    """Create a stable, filesystem-safe name for one product image."""
     slug = re.sub(r"[^a-z0-9]+", "-", product_name.lower()).strip("-")[:42]
     digest = hashlib.sha256(product_name.encode("utf-8")).hexdigest()[:10]
-    return f"{slug or 'product'}-{source}-{digest}.png"
-
-
-def _category_for_name(product_name: str) -> str:
-    text = product_name.lower()
-    for category, details in SAMPLE_CATALOG.items():
-        if any(keyword in text for keyword in details["keywords"]):
-            return category
-    return "product"
-
-
-def _draw_product_art(product_name: str, output_path: Path) -> None:
-    """Draw a distinct, locally generated product image with Pillow."""
-    digest = hashlib.sha256(product_name.encode("utf-8")).digest()
-    accents = ("#5278f6", "#14a88a", "#e08a40", "#8b63d9", "#df5f78")
-    accent = accents[digest[0] % len(accents)]
-    background = "#f1f5fb"
-    image = Image.new("RGB", (800, 560), background)
-    draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle((36, 34, 764, 526), radius=34, fill="#ffffff")
-    draw.text((70, 65), "THE CLICK  /  OFFLINE DEMO", fill="#6b7890")
-
-    category = _category_for_name(product_name)
-    if category == "laptop":
-        draw.rounded_rectangle((220, 150, 580, 355), radius=20, fill="#202c43")
-        draw.rounded_rectangle((238, 168, 562, 333), radius=10, fill=accent)
-        draw.ellipse((375, 245, 425, 295), fill="#ffffff")
-        draw.polygon(((160, 360), (640, 360), (700, 405), (100, 405)), fill="#8a97aa")
-    elif category == "phone":
-        draw.rounded_rectangle((320, 120, 480, 390), radius=28, fill="#202c43")
-        draw.rounded_rectangle((333, 142, 467, 367), radius=18, fill=accent)
-        draw.ellipse((386, 372, 414, 400), fill="#b9c3d2")
-        draw.ellipse((368, 165, 432, 229), fill="#ffffff")
-    elif category == "headphones":
-        draw.arc((245, 125, 555, 425), 180, 360, fill="#202c43", width=34)
-        draw.rounded_rectangle((228, 270, 305, 390), radius=24, fill=accent)
-        draw.rounded_rectangle((495, 270, 572, 390), radius=24, fill=accent)
-    elif category == "watch":
-        draw.rounded_rectangle((355, 125, 445, 420), radius=32, fill="#59677d")
-        draw.rounded_rectangle((300, 205, 500, 355), radius=38, fill="#202c43")
-        draw.rounded_rectangle((316, 221, 484, 339), radius=28, fill=accent)
-        draw.ellipse((370, 245, 430, 305), outline="#ffffff", width=8)
-    elif category == "shoes":
-        draw.ellipse((205, 315, 610, 410), fill="#dfe5ee")
-        draw.polygon(
-            ((190, 335), (275, 318), (355, 250), (420, 286), (470, 340),
-             (600, 360), (622, 395), (565, 420), (252, 414), (190, 385)),
-            fill=accent,
-        )
-        draw.line((286, 355, 405, 355), fill="#ffffff", width=9)
-        draw.line((305, 376, 430, 376), fill="#ffffff", width=9)
-    else:
-        draw.rounded_rectangle((260, 165, 540, 385), radius=42, fill=accent)
-        draw.ellipse((345, 225, 455, 335), fill="#ffffff")
-
-    title = product_name if len(product_name) <= 38 else product_name[:35] + "..."
-    font = ImageFont.load_default()
-    draw.text((70, 452), title, fill="#26334a", font=font)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    image.save(output_path, format="PNG", optimize=True)
+    return f"{slug or 'product'}-{source}-{digest}.{extension}"
 
 
 def _download_product_image(image_url: str, output_path: Path) -> None:
@@ -306,6 +284,7 @@ def _offline_products(query: str) -> list[dict[str, Any]]:
     category = _sample_category(query)
     if category is None:
         return []
+    details = SAMPLE_CATALOG[category]
     return [
         {
             "name": name,
@@ -313,15 +292,18 @@ def _offline_products(query: str) -> list[dict[str, Any]]:
             "rating": rating,
             "retailer": retailer,
             "image_url": "",
+            "image_asset": details["image_asset"],
+            "description": details["description"],
             "source": "demo",
         }
-        for name, price, rating, retailer in SAMPLE_CATALOG[category]["products"]
+        for name, price, rating, retailer in details["products"]
     ]
 
 
 def _make_record(product: dict[str, Any], source: str) -> dict[str, Any]:
     name = str(product["name"])
-    image_name = _image_filename(name, source)
+    extension = "jpg" if source == "demo" else "png"
+    image_name = _image_filename(name, source, extension)
     image_path = IMAGE_DIR / image_name
     image_saved = False
 
@@ -336,13 +318,12 @@ def _make_record(product: dict[str, Any], source: str) -> dict[str, Any]:
             ValueError,
         ) as error:
             logger.warning("Could not download the image for %r: %s", name, error)
-
-    if not image_saved:
+    elif source == "demo" and product.get("image_asset"):
         try:
-            _draw_product_art(name, image_path)
+            shutil.copyfile(SAMPLE_PHOTO_DIR / str(product["image_asset"]), image_path)
             image_saved = True
         except OSError:
-            logger.exception("Could not save an image for %r", name)
+            logger.exception("Could not copy the catalog photo for %r", name)
 
     price = round(float(product["price"]), 2)
     commission = round(price * COMMISSION_RATE, 2)
