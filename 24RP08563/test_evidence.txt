@@ -33,8 +33,8 @@ Verified checks
   to the relevant offline samples or explain that no source found results.
 - An unmatched offline search left both previously populated Excel exports
   unchanged rather than replacing them with empty workbooks.
-- Browser check at a 375px viewport showed all top-bar navigation links,
-  loaded product images, and no document-wide horizontal overflow. Product
-  results use compact product cards instead of a wide table on mobile.
+- Browser check at a 375px viewport searched "books" in Amazon mode; Amazon
+  fallback showed 12 alternate book results, all cover images loaded, all 8
+  fields remained present, and the mobile cards had no horizontal overflow.
 
 Offline sample prices and ratings are illustrative demo data, not live offers.
