@@ -655,11 +655,11 @@ PAGE_TEMPLATE = r"""
       </article>
       <article class="stat-card">
         <div class="stat-icon green">↗</div>
-        <div><div class="stat-label">Average product price</div><div class="stat-value">${{ "%.2f"|format(average_price) }}</div></div>
+        <div><div class="stat-label">Average product price</div><div class="stat-value">${{ "{:,.2f}".format(average_price) }}</div></div>
       </article>
       <article class="stat-card">
         <div class="stat-icon amber">10%</div>
-        <div><div class="stat-label">Commission on results</div><div class="stat-value">${{ "%.2f"|format(commission_total) }}</div></div>
+        <div><div class="stat-label">Commission on results</div><div class="stat-value">${{ "{:,.2f}".format(commission_total) }}</div></div>
       </article>
     </section>
 
@@ -688,9 +688,9 @@ PAGE_TEMPLATE = r"""
                   {% else %}<span class="product-thumb"></span>{% endif %}
                   <span>{{ row.Product_Name }}</span>
                 </div></td>
-                <td class="money">${{ "%.2f"|format(row.Product_Price) }}</td>
-                <td class="money commission">${{ "%.2f"|format(row.Commission_fee) }}</td>
-                <td class="money total">${{ "%.2f"|format(row.Total_price) }}</td>
+                <td class="money">${{ "{:,.2f}".format(row.Product_Price) }}</td>
+                <td class="money commission">${{ "{:,.2f}".format(row.Commission_fee) }}</td>
+                <td class="money total">${{ "{:,.2f}".format(row.Total_price) }}</td>
                 <td class="rating">{% if row.global_rating != 'N/A' %}★ {% endif %}{{ row.global_rating }}</td>
                 <td class="retailer">{{ row.retailer_name }}</td>
                 <td>{{ row.Retailer_email }}</td>
